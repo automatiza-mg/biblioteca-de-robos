@@ -1,0 +1,5 @@
+Scripting.RunPowershellScript.RunScript Script: $'''Get-Date -Format \"dd/MM/yyyy\"''' ScriptOutput=> Data_Dia
+Scripting.RunPowershellScript.RunScript Script: $'''Get-Date -Format \"yyyy\"''' ScriptOutput=> Ano
+CALL login_sei
+CALL Excel
+UIAutomation.CloseWindow.CloseByInstanceOrHandle WindowInstance: SEI
