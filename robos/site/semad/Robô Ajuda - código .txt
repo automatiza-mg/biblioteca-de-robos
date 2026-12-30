@@ -1,0 +1,179 @@
+# ===== Pastas automaticas: funciona no computador de qualquer pessoa =====
+System.GetEnvironmentVariable.GetEnvironmentVariable Name: $'''OneDriveCommercial''' Value=> PastaOneDrive
+System.GetEnvironmentVariable.GetEnvironmentVariable Name: $'''TEMP''' Value=> PastaTemp
+IF IsEmpty(PastaOneDrive) THEN
+    Display.ShowMessageDialog.ShowMessage Title: $'''Robô Ajuda''' Message: $'''Não encontrei o OneDrive - Sisema neste computador. Verifique se o OneDrive está conectado.''' Icon: Display.Icon.ErrorIcon Buttons: Display.Buttons.OK DefaultButton: Display.DefaultButton.Button1 IsTopMost: True ButtonPressed=> BotaoErro
+    EXIT Code: 0
+END
+SET PastaEntrada TO $'''%PastaOneDrive%\\Robô Ajuda - Entrada'''
+SET PastaImagens TO $'''%PastaOneDrive%\\Imagens Extraídas'''
+IF (Folder.IfFolderExists.DoesNotExist Path: PastaEntrada) THEN
+    Folder.Create FolderPath: PastaOneDrive FolderName: $'''Robô Ajuda - Entrada''' Folder=> PastaCriada
+END
+IF (Folder.IfFolderExists.DoesNotExist Path: $'''%PastaEntrada%\\Processados''') THEN
+    Folder.Create FolderPath: PastaEntrada FolderName: $'''Processados''' Folder=> PastaCriada
+END
+IF (Folder.IfFolderExists.DoesNotExist Path: PastaImagens) THEN
+    Folder.Create FolderPath: PastaOneDrive FolderName: $'''Imagens Extraídas''' Folder=> PastaCriada
+END
+# ===== Quem esta rodando: e-mail de quem esta logado no Windows (nao precisa configurar) =====
+Scripting.RunDOSCommand.RunDOSCommand DOSCommandOrApplication: $'''whoami /upn''' StandardOutput=> QuemRodou StandardError=> ErroQuem ExitCode=> CodigoQuem
+Text.Trim Text: QuemRodou TrimOption: Text.TrimOption.Both TrimmedText=> QuemRodou
+IF IsEmpty(QuemRodou) THEN
+    System.GetEnvironmentVariable.GetEnvironmentVariable Name: $'''USERNAME''' Value=> QuemRodou
+END
+# ===== Processamento =====
+Folder.GetFiles Folder: PastaEntrada FileFilter: $'''*.pdf''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.NoSort SortDescending1: False SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> Files
+IF Files.Count = 0 THEN
+    Display.ShowMessageDialog.ShowMessage Title: $'''Robô Ajuda''' Message: $'''Nenhum arquivo PDF na pasta Robô Ajuda - Entrada.''' Icon: Display.Icon.Information Buttons: Display.Buttons.OK DefaultButton: Display.DefaultButton.Button1 IsTopMost: True ButtonPressed=> BotaoVazio
+    EXIT Code: 0
+END
+LOOP FOREACH CurrentItem IN Files
+    Pdf.ExtractTextFromPDF.ExtractTextFromPageRange PDFFile: CurrentItem FromPageNumber: 3 ToPageNumber: 3 DetectLayout: False ExtractedText=> TextoResumo
+    Text.CropText.CropTextBetweenFlags Text: TextoResumo FromFlag: $'''CIDADE: ''' ToFlag: $'''Data :''' IgnoreCase: False CroppedText=> Cidade IsFlagFound=> IsFlagFound
+    Text.CropText.CropTextBetweenFlags Text: TextoResumo FromFlag: $'''Data :''' ToFlag: $'''Total por Espécies:''' IgnoreCase: False CroppedText=> DataEvento IsFlagFound=> IsFlagFound2
+    Text.CropText.CropTextBetweenFlags Text: TextoResumo FromFlag: $'''Felinos:''' ToFlag: $'''Caninos:''' IgnoreCase: False CroppedText=> Felinos IsFlagFound=> IsFlagFound3
+    Text.CropText.CropTextBetweenFlags Text: TextoResumo FromFlag: $'''Caninos:''' ToFlag: $'''TOTAL - Animais Atendidos:''' IgnoreCase: False CroppedText=> Caninos IsFlagFound=> IsFlagFound4
+    Text.CropText.CropTextAfterFlag Text: TextoResumo FromFlag: $'''Animais Atendidos:''' IgnoreCase: False CroppedText=> TotalAtendidos IsFlagFound=> IsFlagFound5
+    DateTime.GetCurrentDateTime.Local DateTimeFormat: DateTime.DateTimeFormat.DateAndTime CurrentDateTime=> DataExtracao
+    Text.ConvertDateTimeToText.FromCustomDateTime DateTime: DataExtracao CustomFormat: $'''dd/MM/yyyy HH:mm''' Result=> DataFormatada
+    @@source: ' OneDrive for Business'
+@@drive: 'Documentos'
+@@file: '/Leitura de Fichas.xlsx'
+@@table: 'T_resumo'
+@@'InputSchema:item': '-2109612638'
+@@'OutputSchema:AddRowV2Response': '-1368040465'
+External.InvokeCloudConnector Connection: '<CONFIGURAR_CONEXAO_EXCEL>' ConnectorId: '/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness' OperationId: 'AddRowV2' @source: $'''me''' @drive: $'''<CONFIGURAR_DRIVE>''' @file: $'''<CONFIGURAR_ID_DA_PLANILHA>''' @table: $'''<CONFIGURAR_ID_DA_TABELA_RESUMO>''' @'item/Cidade': Cidade @'item/Data': DataEvento @'item/Total Felinos': Felinos @'item/Total Caninos': Caninos @'item/Total Atendidos': TotalAtendidos @'item/Data de Extração': $'''\'%DataFormatada%''' @AddRowV2Response=> AddRowV2Response
+    SET PaginaFicha TO 4
+    SET FimDoArquivo TO False
+    SET TextoFichaAnterior TO $''' '''
+    LOOP WHILE (FimDoArquivo) = (False)
+        SET TextoFicha TO $''' '''
+        Pdf.ExtractTextFromPDF.ExtractTextFromPageRange PDFFile: CurrentItem FromPageNumber: PaginaFicha ToPageNumber: PaginaFicha DetectLayout: False ExtractedText=> TextoFicha
+        IF IsEmpty(TextoFicha) THEN
+            SET FimDoArquivo TO True
+            EXIT LOOP
+        END
+        IF TextoFicha = TextoFichaAnterior THEN
+            SET FimDoArquivo TO True
+            EXIT LOOP
+        END
+        Text.CropText.CropTextAfterFlag Text: TextoFicha FromFlag: $'''Termo de Fomento:''' IgnoreCase: False CroppedText=> TermoFomento IsFlagFound=> IsFlagFound_TF
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Nº Sequencial: ''' ToFlag: $'''Responsável:''' IgnoreCase: False CroppedText=> NumSequencial IsFlagFound=> IsFlagFound_NS
+        Text.Trim Text: NumSequencial TrimOption: Text.TrimOption.Both TrimmedText=> NumSequencialLimpo
+        Pdf.ExtractImagesFromPDF.ExtractImagesFromPageRange PDFFile: CurrentItem FromPageNumber: PaginaFicha ToPageNumber: PaginaFicha ImagesName: $'''Foto_%NumSequencialLimpo%''' ImagesFolder: PastaImagens
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Responsável:''' ToFlag: $'''- CPF:''' IgnoreCase: False CroppedText=> Responsavel IsFlagFound=> IsFlagFound_Resp
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''- CPF:''' ToFlag: $'''-Ident:''' IgnoreCase: False CroppedText=> CPF IsFlagFound=> IsFlagFound_CPF
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Nasc: ''' ToFlag: $'''Endereço:''' IgnoreCase: False CroppedText=> DataNasc IsFlagFound=> IsFlagFound_DN
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Endereço: ''' ToFlag: $'''- Bairro:''' IgnoreCase: False CroppedText=> Endereco IsFlagFound=> IsFlagFound_End
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''- Bairro:''' ToFlag: $'''- Cep:''' IgnoreCase: False CroppedText=> Bairro IsFlagFound=> IsFlagFound_B
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''- Cep:''' ToFlag: $'''DDD ''' IgnoreCase: False CroppedText=> CEP IsFlagFound=> IsFlagFound_CEP
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''DDD ''' ToFlag: $'''- Celular''' IgnoreCase: False CroppedText=> DDD IsFlagFound=> IsFlagFound_DDD
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''- Celular ''' ToFlag: $'''- Rede Social:''' IgnoreCase: False CroppedText=> Celular IsFlagFound=> IsFlagFound_Cel
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''OBSERVAÇÃO:''' ToFlag: $'''De 0 a 10''' IgnoreCase: False CroppedText=> Observacao IsFlagFound=> IsFlagFound_Obs
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''NOTA: ''' ToFlag: $'''Micro Chip:''' IgnoreCase: False CroppedText=> Nota IsFlagFound=> IsFlagFound_Nota
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Micro Chip: ''' ToFlag: $''' /''' IgnoreCase: False CroppedText=> Microchip IsFlagFound=> IsFlagFound_MC
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Data da Cirurgia:''' ToFlag: $'''Nome do Animal:''' IgnoreCase: False CroppedText=> DataCirurgia IsFlagFound=> IsFlagFound_DC
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Nome do Animal:''' ToFlag: $'''Especie:''' IgnoreCase: False CroppedText=> NomeAnimal IsFlagFound=> IsFlagFound_NA
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Especie:''' ToFlag: $'''- Raça:''' IgnoreCase: False CroppedText=> Especie IsFlagFound=> IsFlagFound_Esp
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Idade: ''' ToFlag: $'''- Peso:''' IgnoreCase: False CroppedText=> Idade IsFlagFound=> IsFlagFound_Id
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Exame de Risco cirúrgico: ''' ToFlag: $'''Presidente:''' IgnoreCase: False CroppedText=> ExameRisco IsFlagFound=> IsFlagFound_ER
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''Veterinário: ''' ToFlag: $'''CRMV/MG''' IgnoreCase: False CroppedText=> Veterinario IsFlagFound=> IsFlagFound_Vet
+        Text.Replace.ReplaceText Text: Veterinario TextToFind: $'''_''' IgnoreCase: False ReplaceWith: $''' ''' ActivateEscapeSequences: False ComparisonType: Text.TextComparisonType.CultureSensitive Result=> Veterinario
+        Text.CropText.CropTextBetweenFlags Text: TextoFicha FromFlag: $'''CRMV/MG''' ToFlag: $'''Declaro estar ciente''' IgnoreCase: False CroppedText=> CRMV IsFlagFound=> IsFlagFound_CRMV
+        Text.Replace.ReplaceText Text: CRMV TextToFind: $'''-''' IgnoreCase: False ReplaceWith: $'''''' ActivateEscapeSequences: False ComparisonType: Text.TextComparisonType.CultureSensitive Result=> CRMV
+        Text.Trim Text: CRMV TrimOption: Text.TrimOption.Both TrimmedText=> CRMV
+        File.WriteText File: $'''%PastaTemp%\\script_ficha.py''' TextToWrite: $'''import pymupdf as fitz
+import re
+
+doc = fitz.open(r\"%CurrentItem%\")
+page = doc[%PaginaFicha% - 1]
+
+def imagem_real(img):
+    # imagem removida vira 1x1 pixel esticado: checa pixels reais
+    return img[\"width\"] > 10 and img[\"height\"] > 10
+
+def linha_reta(d):
+    # bordas e separadores da tabela
+    r = d[\"rect\"]
+    return r.width < 3 or r.height < 3
+
+def achar(palavra):
+    for w in page.get_text(\"words\"):
+        if w[4].startswith(palavra):
+            return fitz.Rect(w[:4])
+    return None
+
+imagens = [i for i in page.get_image_info() if imagem_real(i)]
+
+# 1) Foto: imagem real no bloco do animal (ignora logos do cabeçalho)
+possui_foto = \"Não\"
+for img in imagens:
+    b = fitz.Rect(img[\"bbox\"])
+    if b.y0 > 100 and b.x0 > 300 and b.width > 50 and b.height > 50:
+        possui_foto = \"Sim\"
+        break
+
+# 2) Assinatura do veterinário: imagem real ou traço não-reto perto do rótulo
+possui_assinatura_vet = \"Não\"
+rot = achar(\"Veterinário\")
+if rot:
+    area = fitz.Rect(rot.x0 - 20, rot.y0 - 30, rot.x0 + 350, rot.y1 + 40)
+    if any(area.intersects(fitz.Rect(i[\"bbox\"])) for i in imagens):
+        possui_assinatura_vet = \"Sim\"
+    elif any(area.intersects(d[\"rect\"]) and not linha_reta(d) for d in page.get_drawings()):
+        possui_assinatura_vet = \"Sim\"
+
+# 3) Assinatura do tutor: texto (sem _ e espaços) ou imagem real acima do rótulo
+possui_assinatura_tutor = \"Não\"
+m = re.search(r\"conformidade com a LGPD\\.(.*?)Assinatura do Responsável\", page.get_text(), re.S)
+if m and re.sub(r\"[_\\s]\", \"\", m.group(1)):
+    possui_assinatura_tutor = \"Sim\"
+rot_t = None
+for b in page.search_for(\"Assinatura do Responsável\"):
+    rot_t = b
+if rot_t and possui_assinatura_tutor == \"Não\":
+    area_t = fitz.Rect(rot_t.x0 - 100, rot_t.y0 - 100, rot_t.x1 + 100, rot_t.y0)
+    if any(area_t.intersects(fitz.Rect(i[\"bbox\"])) for i in imagens):
+        possui_assinatura_tutor = \"Sim\"
+
+doc.close()
+print(possui_foto + \"|\" + possui_assinatura_tutor + \"|\" + possui_assinatura_vet)''' AppendNewLine: False IfFileExists: File.IfFileExists.Overwrite Encoding: File.FileEncoding.UTF8
+        Scripting.RunDOSCommand.RunDOSCommand DOSCommandOrApplication: $'''python \"%PastaTemp%\\script_ficha.py\"''' StandardOutput=> PythonScriptOutput StandardError=> ScriptError ExitCode=> CommandExitCode
+        Text.Trim Text: PythonScriptOutput TrimOption: Text.TrimOption.Both TrimmedText=> PythonScriptOutput
+        IF Contains(PythonScriptOutput, $'''|''', False) THEN
+            Text.SplitText.SplitWithDelimiter Text: PythonScriptOutput CustomDelimiter: $'''|''' IsRegEx: False Result=> ResultadosPython
+            SET PossuiFoto TO ResultadosPython[0]
+            SET PossuiAssinaturaTutor TO ResultadosPython[1]
+            SET PossuiAssinaturaVet TO ResultadosPython[2]
+        ELSE
+            SET PossuiFoto TO $'''Erro'''
+            SET PossuiAssinaturaTutor TO $'''Erro'''
+            SET PossuiAssinaturaVet TO $'''Erro'''
+        END
+        @@source: ' OneDrive for Business'
+@@drive: 'Documentos'
+@@file: '/Leitura de Fichas.xlsx'
+@@table: 'T_fichas'
+@@'InputSchema:item': '-700912694'
+@@'OutputSchema:AddRowV2Response': '-1835153725'
+External.InvokeCloudConnector Connection: '<CONFIGURAR_CONEXAO_EXCEL>' ConnectorId: '/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness' OperationId: 'AddRowV2' @source: $'''me''' @drive: $'''<CONFIGURAR_DRIVE>''' @file: $'''<CONFIGURAR_ID_DA_PLANILHA>''' @table: $'''<CONFIGURAR_ID_DA_TABELA_FICHAS>''' @'item/Termo de Fomento': TermoFomento @'item/N° Sequencial': NumSequencialLimpo @'item/Responsável': Responsavel @'item/CPF': CPF @'item/Data Nasc': DataNasc @'item/Endereço': Endereco @'item/Bairro': Bairro @'item/CEP': CEP @'item/DDD': DDD @'item/Celular': Celular @'item/Observação': Observacao @'item/Nota': Nota @'item/Microchip': Microchip @'item/Data da Cirurgia': DataCirurgia @'item/Nome do Animal': NomeAnimal @'item/Espécie': Especie @'item/Idade': Idade @'item/Exame de Risco cirúrgico': ExameRisco @'item/Veterinário': Veterinario @'item/CRMV': $'''\'%CRMV%''' @'item/Data de Extração': $'''\'%DataFormatada%''' @'item/Foto': PossuiFoto @'item/Assinatura Tutor': PossuiAssinaturaTutor @'item/Assinatura Veterinário': PossuiAssinaturaVet @'item/Quem Rodou': QuemRodou @AddRowV2Response=> AddRowV2Response2
+        SET TextoFichaAnterior TO TextoFicha
+        Variables.IncreaseVariable Value: PaginaFicha IncrementValue: 1
+    END
+    # ===== Arquivo lido: vai para Processados =====
+    File.Move Files: CurrentItem Destination: $'''%PastaEntrada%\\Processados''' IfFileExists: File.IfExists.Overwrite MovedFiles=> ArquivosMovidos
+END
+Display.ShowMessageDialog.ShowMessage Title: $'''Robô Ajuda''' Message: $'''Pronto! %Files.Count% arquivo(s) processado(s). Confira a planilha Leitura de Fichas.''' Icon: Display.Icon.Information Buttons: Display.Buttons.OK DefaultButton: Display.DefaultButton.Button1 IsTopMost: True ButtonPressed=> BotaoFim
+
+# [ControlRepository][PowerAutomateDesktop]
+
+{
+  "ControlRepositorySymbols": [],
+  "ImageRepositorySymbol": {
+    "Repository": "{\r\n  \"Folders\": [],\r\n  \"Images\": [],\r\n  \"Version\": 1\r\n}",
+    "ImportMetadata": {},
+    "Name": "imgrepo"
+  },
+  "ConnectionReferences": []
+}

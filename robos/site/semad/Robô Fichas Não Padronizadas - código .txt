@@ -1,0 +1,123 @@
+# ===== Pastas automaticas do OneDrive =====
+System.GetEnvironmentVariable.GetEnvironmentVariable Name: $'''OneDriveCommercial''' Value=> PastaOneDrive
+IF IsEmpty(PastaOneDrive) THEN
+    Display.ShowMessageDialog.ShowMessage Title: $'''Robô Fichas Genéricas''' Message: $'''Não encontrei o OneDrive - Sisema neste computador. Verifique se o OneDrive está conectado.''' Icon: Display.Icon.ErrorIcon Buttons: Display.Buttons.OK DefaultButton: Display.DefaultButton.Button1 IsTopMost: True ButtonPressed=> BotaoErro
+    EXIT Code: 0
+END
+SET PastaEntrada TO $'''%PastaOneDrive%\\Entrada de fichas (Sem padronização)'''
+IF (Folder.IfFolderExists.DoesNotExist Path: PastaEntrada) THEN
+    Folder.Create FolderPath: PastaOneDrive FolderName: $'''Entrada de fichas (Sem padronização)''' Folder=> PastaCriada
+END
+IF (Folder.IfFolderExists.DoesNotExist Path: $'''%PastaEntrada%\\Processados''') THEN
+    Folder.Create FolderPath: PastaEntrada FolderName: $'''Processados''' Folder=> PastaCriada
+END
+SET PastaTemp TO $'''C:\\Automacoes\\temp'''
+SET Preparador TO $'''C:\\Automacoes\\preparar_requisicao.py'''
+SET ArquivoChave TO $'''C:\\Automacoes\\chave_api.txt'''
+SET RespostaSimulada TO $'''C:\\Automacoes\\resposta_simulada.json'''
+SET ApiUrl TO $'''https://ai.automatizamg.org/v1/chat/completions'''
+SET Modelo TO $'''gpt-6-luna'''
+# ===== CHAVE: se o arquivo chave_api.txt nao existir, roda em MODO SIMULADO =====
+SET ApiKey TO $''''''
+IF (File.IfFile.Exists File: ArquivoChave) THEN
+    File.ReadTextFromFile.ReadText File: ArquivoChave Encoding: File.TextFileEncoding.UTF8 Content=> ApiKey
+    Text.Trim Text: ApiKey TrimOption: Text.TrimOption.Both TrimmedText=> ApiKey
+END
+DateTime.GetCurrentDateTime.Local DateTimeFormat: DateTime.DateTimeFormat.DateAndTime CurrentDateTime=> DataExtracao
+Text.ConvertDateTimeToText.FromCustomDateTime DateTime: DataExtracao CustomFormat: $'''dd/MM/yyyy HH:mm''' Result=> DataFormatada
+Folder.GetFiles Folder: PastaEntrada FileFilter: $'''*.pdf''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.NoSort SortDescending1: False SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> Files
+LOOP FOREACH CurrentItem IN Files
+    SET Falhou TO False
+    # ----- 1) Python prepara as imagens e o corpo da requisicao (nao chama a API) -----
+    Scripting.RunDOSCommand.RunDOSCommand DOSCommandOrApplication: $'''python \"%Preparador%\" \"%CurrentItem%\" \"%PastaTemp%\" \"%Modelo%\"''' StandardOutput=> PrepOutput StandardError=> PrepErro ExitCode=> CodigoSaida
+    IF IsEmpty(PrepOutput) THEN
+        File.WriteText File: $'''%PastaEntrada%\\log_erros.txt''' TextToWrite: $'''%DataFormatada% | %CurrentItem.Name% | Python sem resposta: %PrepErro%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8
+        NEXT LOOP
+    END
+    Variables.ConvertJsonToCustomObject Json: PrepOutput CustomObject=> Prep
+    IF Prep['ok'] = False THEN
+        File.WriteText File: $'''%PastaEntrada%\\log_erros.txt''' TextToWrite: $'''%DataFormatada% | %CurrentItem.Name% | %Prep['erro']%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8
+        NEXT LOOP
+    END
+    # ----- 2) Uma requisicao HTTP por lote de paginas -----
+    LOOP FOREACH Lote IN Prep['lotes']
+        IF IsEmpty(ApiKey) THEN
+            File.ReadTextFromFile.ReadText File: RespostaSimulada Encoding: File.TextFileEncoding.UTF8 Content=> Resposta
+            SET StatusCode TO 200
+        ELSE
+            File.ReadTextFromFile.ReadText File: Lote Encoding: File.TextFileEncoding.UTF8 Content=> Corpo
+            Web.InvokeWebService.InvokeWebServicePost Url: ApiUrl Accept: $'''application/json''' ContentType: $'''application/json''' CustomHeaders: $'''Authorization: Bearer %ApiKey%''' RequestBody: Corpo ConnectionTimeout: 120 FollowRedirection: True ClearCookies: False FailOnErrorStatus: False EncodeRequestBody: False UserAgent: $'''Mozilla/5.0 (Windows; U; Windows NT 5.1; en-US; rv:1.8.1.21) Gecko/20100312 Firefox/3.6''' Encoding: Web.Encoding.utf_8 AcceptUntrustedCertificates: False TrimRequestBody: True ResponseHeaders=> WebServiceResponseHeaders Response=> Resposta StatusCode=> StatusCode
+        END
+        IF StatusCode <> 200 THEN
+            # ----- 2b) Lote barrado pelo filtro de conteudo da IA: tenta pagina por pagina -----
+            IF Contains(Resposta, $'''ContentPolicy''', True) THEN
+                File.GetPathPart File: Lote RootPath=> RaizLote Directory=> PastaLote FileName=> ArquivoLote FileNameWithoutExtension=> NomeLote Extension=> ExtensaoLote
+                Folder.GetFiles Folder: PastaTemp FileFilter: $'''%NomeLote%_p*.json''' IncludeSubfolders: False FailOnAccessDenied: True SortBy1: Folder.SortBy.Name SortDescending1: False SortBy2: Folder.SortBy.NoSort SortDescending2: False SortBy3: Folder.SortBy.NoSort SortDescending3: False Files=> PaginasReserva
+                LOOP FOREACH PaginaReserva IN PaginasReserva
+                    File.ReadTextFromFile.ReadText File: PaginaReserva Encoding: File.TextFileEncoding.UTF8 Content=> Corpo
+                    Web.InvokeWebService.InvokeWebServicePost Url: ApiUrl Accept: $'''application/json''' ContentType: $'''application/json''' CustomHeaders: $'''Authorization: Bearer %ApiKey%''' RequestBody: Corpo ConnectionTimeout: 120 FollowRedirection: True ClearCookies: False FailOnErrorStatus: False EncodeRequestBody: False UserAgent: $'''Mozilla/5.0 (Windows; U; Windows NT 5.1; en-US; rv:1.8.1.21) Gecko/20100312 Firefox/3.6''' Encoding: Web.Encoding.utf_8 AcceptUntrustedCertificates: False TrimRequestBody: True ResponseHeaders=> WebServiceResponseHeaders Response=> Resposta StatusCode=> StatusCode
+                    IF StatusCode <> 200 THEN
+                        IF Contains(Resposta, $'''ContentPolicy''', True) THEN
+                            File.WriteText File: $'''%PastaEntrada%\\log_erros.txt''' TextToWrite: $'''%DataFormatada% | %CurrentItem.Name% | %PaginaReserva.NameWithoutExtension% bloqueada pelo filtro de conteudo da IA - DIGITAR ESTA FICHA A MAO''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8
+                        ELSE
+                            File.WriteText File: $'''%PastaEntrada%\\log_erros.txt''' TextToWrite: $'''%DataFormatada% | %CurrentItem.Name% | %PaginaReserva.NameWithoutExtension% | API status %StatusCode%: %Resposta%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8
+                            SET Falhou TO True
+                        END
+                        NEXT LOOP
+                    END
+                    Variables.ConvertJsonToCustomObject Json: Resposta CustomObject=> RespostaObj
+                    SET Conteudo TO RespostaObj['choices'][0]['message']['content']
+                    Variables.ConvertJsonToCustomObject Json: Conteudo CustomObject=> Dados
+                    LOOP FOREACH Ficha IN Dados['fichas']
+                        @@source: ' OneDrive for Business'
+@@drive: 'Documentos'
+@@file: '/Leitura de Fichas Genéricas.xlsx'
+@@table: 'T_fichas_outras'
+@@'InputSchema:item': '-1928634423'
+@@'OutputSchema:AddRowV2Response': '-1463098677'
+External.InvokeCloudConnector Connection: '<CONFIGURAR_CONEXAO_EXCEL>' ConnectorId: '/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness' OperationId: 'AddRowV2' @source: $'''me''' @drive: $'''<CONFIGURAR_DRIVE>''' @file: $'''<CONFIGURAR_ID_DA_PLANILHA>''' @table: $'''<CONFIGURAR_ID_DA_TABELA_FICHAS>''' @'item/Termo de Fomento': $'''\'%Ficha['termo_fomento']%''' @'item/Nº Sequencial': $'''\'%Ficha['num_sequencial']%''' @'item/Responsável': Ficha['responsavel'] @'item/CPF': $'''\'%Ficha['cpf']%''' @'item/Data Nasc': $'''\'%Ficha['data_nasc']%''' @'item/Endereço': Ficha['endereco'] @'item/Bairro': Ficha['bairro'] @'item/CEP': $'''\'%Ficha['cep']%''' @'item/DDD': $'''\'%Ficha['ddd']%''' @'item/Celular': $'''\'%Ficha['celular']%''' @'item/Observação': Ficha['observacao'] @'item/Nota': $'''\'%Ficha['nota']%''' @'item/Microchip': $'''\'%Ficha['microchip']%''' @'item/Data da Cirurgia': $'''\'%Ficha['data_cirurgia']%''' @'item/Nome do Animal': Ficha['nome_animal'] @'item/Espécie': Ficha['especie'] @'item/Idade': $'''\'%Ficha['idade']%''' @'item/Exame de Risco cirúrgico': Ficha['exame_risco'] @'item/Veterinário': Ficha['veterinario'] @'item/CRMV': $'''\'%Ficha['crmv']%''' @'item/Data de Extração': $'''\'%DataFormatada%''' @'item/Foto': Ficha['foto'] @'item/Assinatura Tutor': Ficha['assinatura_tutor'] @'item/Assinatura Veterinário': Ficha['assinatura_veterinario'] @'item/Organização': Ficha['organizacao'] @'item/Arquivo': CurrentItem.Name @AddRowV2Response=> AddRowV2Response
+                        ON ERROR REPEAT 3 TIMES WAIT 30
+                        END
+                        WAIT 2
+                    END
+                END
+                NEXT LOOP
+            END
+            File.WriteText File: $'''%PastaEntrada%\\log_erros.txt''' TextToWrite: $'''%DataFormatada% | %CurrentItem.Name% | API status %StatusCode%: %Resposta%''' AppendNewLine: True IfFileExists: File.IfFileExists.Append Encoding: File.FileEncoding.UTF8
+            SET Falhou TO True
+            NEXT LOOP
+        END
+        # ----- 3) Le a resposta da IA -----
+        Variables.ConvertJsonToCustomObject Json: Resposta CustomObject=> RespostaObj
+        SET Conteudo TO RespostaObj['choices'][0]['message']['content']
+        Variables.ConvertJsonToCustomObject Json: Conteudo CustomObject=> Dados
+        LOOP FOREACH Ficha IN Dados['fichas']
+            @@source: ' OneDrive for Business'
+@@drive: 'Documentos'
+@@file: '/Leitura de Fichas Genéricas.xlsx'
+@@table: 'T_fichas_outras'
+@@'InputSchema:item': '-1928634423'
+@@'OutputSchema:AddRowV2Response': '-1463098677'
+External.InvokeCloudConnector Connection: '<CONFIGURAR_CONEXAO_EXCEL>' ConnectorId: '/providers/Microsoft.PowerApps/apis/shared_excelonlinebusiness' OperationId: 'AddRowV2' @source: $'''me''' @drive: $'''<CONFIGURAR_DRIVE>''' @file: $'''<CONFIGURAR_ID_DA_PLANILHA>''' @table: $'''<CONFIGURAR_ID_DA_TABELA_FICHAS>''' @'item/Termo de Fomento': $'''\'%Ficha['termo_fomento']%''' @'item/Nº Sequencial': $'''\'%Ficha['num_sequencial']%''' @'item/Responsável': Ficha['responsavel'] @'item/CPF': $'''\'%Ficha['cpf']%''' @'item/Data Nasc': $'''\'%Ficha['data_nasc']%''' @'item/Endereço': Ficha['endereco'] @'item/Bairro': Ficha['bairro'] @'item/CEP': $'''\'%Ficha['cep']%''' @'item/DDD': $'''\'%Ficha['ddd']%''' @'item/Celular': $'''\'%Ficha['celular']%''' @'item/Observação': Ficha['observacao'] @'item/Nota': $'''\'%Ficha['nota']%''' @'item/Microchip': $'''\'%Ficha['microchip']%''' @'item/Data da Cirurgia': $'''\'%Ficha['data_cirurgia']%''' @'item/Nome do Animal': Ficha['nome_animal'] @'item/Espécie': Ficha['especie'] @'item/Idade': $'''\'%Ficha['idade']%''' @'item/Exame de Risco cirúrgico': Ficha['exame_risco'] @'item/Veterinário': Ficha['veterinario'] @'item/CRMV': $'''\'%Ficha['crmv']%''' @'item/Data de Extração': $'''\'%DataFormatada%''' @'item/Foto': Ficha['foto'] @'item/Assinatura Tutor': Ficha['assinatura_tutor'] @'item/Assinatura Veterinário': Ficha['assinatura_veterinario'] @'item/Organização': Ficha['organizacao'] @'item/Arquivo': CurrentItem.Name @AddRowV2Response=> AddRowV2Response
+            ON ERROR REPEAT 3 TIMES WAIT 30
+            END
+            WAIT 2
+        END
+    END
+    # ----- 4) So move para Processados se todos os lotes deram certo -----
+    IF Falhou = False THEN
+        File.Move Files: CurrentItem Destination: $'''%PastaEntrada%\\Processados''' IfFileExists: File.IfExists.DoNothing MovedFiles=> ArquivosMovidos
+    END
+END
+
+# [ControlRepository][PowerAutomateDesktop]
+
+{
+  "ControlRepositorySymbols": [],
+  "ImageRepositorySymbol": {
+    "Repository": "{\r\n  \"Folders\": [],\r\n  \"Images\": [],\r\n  \"Version\": 1\r\n}",
+    "ImportMetadata": {},
+    "Name": "imgrepo"
+  },
+  "ConnectionReferences": []
+}
