@@ -7,7 +7,8 @@ LOOP WHILE (linha) < (tamanho_planilha)
     Text.Replace Text: Replaced TextToFind: $'''-''' IsRegEx: False IgnoreCase: False ReplaceWith: $'''_''' ActivateEscapeSequences: False Result=> Replaced
     WebAutomation.LaunchChrome.LaunchChrome Url: $'''https://www.sei.mg.gov.br/sip/login.php?sigla_orgao_sistema=GOVMG&sigla_sistema=SEI&infra_url=L3NlaS8=''' WindowState: WebAutomation.BrowserWindowState.Maximized ClearCache: False ClearCookies: False WaitForPageToLoadTimeout: 60 Timeout: 60 BrowserInstance=> browser
     # Mudar FEAM
-    MouseAndKeyboard.SendKeys.FocusAndSendKeys TextToSend: $'''11533677697{Tab}%senha%{Tab}SEPLAG{Tab}{Return}''' DelayBetweenKeystrokes: 10 SendTextAsHardwareKeys: False
+    # Configure a variavel de entrada cpf antes de executar; nao grave o CPF literal neste fluxo.
+    MouseAndKeyboard.SendKeys.FocusAndSendKeys TextToSend: $'''%cpf%{Tab}%senha%{Tab}SEPLAG{Tab}{Return}''' DelayBetweenKeystrokes: 10 SendTextAsHardwareKeys: False
     WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainText BrowserInstance: browser Text: $'''Controle de Processos''')
     MouseAndKeyboard.SendKeys.FocusAndSendKeysByInstanceOrHandle WindowInstance: browser TextToSend: $'''{Tab}{Tab}%nproc%{Return}''' DelayBetweenKeystrokes: 10 SendTextAsHardwareKeys: False
     WAIT (WebAutomation.WaitForWebPageContent.WebPageToContainText BrowserInstance: browser Text: $'''Processo''')
